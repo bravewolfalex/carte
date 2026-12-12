@@ -20,6 +20,8 @@
   $('btnDel').insertAdjacentHTML('beforebegin', '<button class="btn sec" id="btnNum" ' +
     'style="background:#f1f2f4;color:#111;border-color:#e3e5e8;margin-top:8vh"></button>' +
     '<button class="btn sec" id="btnLogo" style="background:#f1f2f4;color:#111;border-color:#e3e5e8"></button>');
+  const VERSION = '2026-12-12 · 5';
+  $('cfgHint').insertAdjacentHTML('afterend', `<p class="hint">Versione app: ${VERSION}</p>`);
   const IS_2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'];
 
   // ---------- Loghi ----------
@@ -428,11 +430,13 @@
   };
 
   // ---------- Navigazione ----------
+  let reloadPending = false;
   function open(id) { $(id).classList.add('open'); document.body.style.overflow = 'hidden'; }
   async function close(id) {
     $(id).classList.remove('open'); document.body.style.overflow = '';
     if (id === 'add') { await stopCam(); resetForm(); }
     if (id === 'show') { try { await wakeLock?.release(); } catch {} wakeLock = null; current = null; }
+    if (reloadPending && !document.querySelector('.sheet.open')) location.reload();
   }
   document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => close(b.dataset.close));
   $('btnAdd').onclick = () => { if (!cfg.token) return openSettings(); resetForm(); open('add'); };
@@ -441,7 +445,19 @@
   $('search').oninput = render;
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(true); });
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Aggiornamenti: controlla una nuova versione a ogni apertura e ricarica appena è installata
+  // (non a metà di un'operazione: aspetta che i pannelli siano chiusi).
+  if ('serviceWorker' in navigator && isSecureContext) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadPending) return;
+      reloadPending = true;
+      if (!document.querySelector('.sheet.open')) location.reload();
+    });
+  }
 
   render();
   if (!cfg.token) openSettings(); else sync(false);
