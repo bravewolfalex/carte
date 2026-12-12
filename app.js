@@ -15,13 +15,16 @@
   };
 
   // Campo "Numero sulla carta" e pulsante per modificarlo (creati qui per non toccare index.html).
-  $('fCode').insertAdjacentHTML('afterend', '<label for="fNum">Numero sulla carta (facoltativo, per i QR)</label>' +
+  $('fCode').insertAdjacentHTML('afterend', '<label for="fNum">Numero sulla carta (facoltativo)</label>' +
     '<input id="fNum" placeholder="Il numero stampato sulla carta" autocomplete="off" inputmode="numeric">');
   $('btnDel').insertAdjacentHTML('beforebegin', '<button class="btn sec" id="btnNum" ' +
     'style="background:#f1f2f4;color:#111;border-color:#e3e5e8;margin-top:8vh"></button>' +
     '<button class="btn sec" id="btnLogo" style="background:#f1f2f4;color:#111;border-color:#e3e5e8"></button>');
-  const VERSION = '2026-12-12 · 5';
+  const VERSION = '2026-12-12 · 7';
   $('cfgHint').insertAdjacentHTML('afterend', `<p class="hint">Versione app: ${VERSION}</p>`);
+  // Tipi di codice selezionabili che mancano in index.html.
+  [['UPC_E', 'UPC-E'], ['CODE_93', 'Code 93'], ['PDF_417', 'PDF417'], ['AZTEC', 'Aztec'], ['DATA_MATRIX', 'Data Matrix']]
+    .forEach(([v, t]) => $('fFmt').insertAdjacentHTML('beforeend', `<option value="${v}">${t}</option>`));
   const IS_2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'];
 
   // ---------- Loghi ----------
@@ -82,13 +85,19 @@
   // Riquadro bianco con il logo; se non c'è, iniziale.
   function logoEl(c, size) {
     const box = document.createElement('div'); box.className = 'logo';
-    box.style.cssText = `width:${size}px;height:${size}px;border-radius:${Math.round(size / 4)}px;`;
+    if (size) box.style.cssText = `width:${size}px;height:${size}px;border-radius:${Math.round(size / 4)}px;`;
+    else box.classList.add('big'); // logo grande al centro della tessera
     box.textContent = c.name.trim().charAt(0).toUpperCase();
     const d = logoDomain(c);
     if (d === null) guessDomain(c.name);
     if (d) {
       const img = new Image(); img.alt = '';
-      img.onload = () => { if (img.naturalWidth > 16) { box.textContent = ''; box.classList.add('has-img'); box.append(img); } };
+      img.onload = () => {
+        if (img.naturalWidth <= 16) return;
+        box.textContent = ''; box.classList.add('has-img');
+        box.style.background = `#fff url("${img.src}") center / contain no-repeat content-box`;
+        box.closest('.tile')?.classList.add('tile-logo'); // tessera bianca con il logo
+      };
       img.src = logoUrl(d);
     }
     return box;
@@ -98,10 +107,16 @@
     .logo { display: grid; place-items: center; font-weight: 700; font-size: 22px; color: #fff;
       background: rgba(255,255,255,.18); flex: none; overflow: hidden; }
     .logo.has-img { background: #fff; padding: 5px; }
-    .logo img { width: 100%; height: 100%; object-fit: contain; }
     #showName { display: flex; align-items: center; gap: 10px; }
     #showName .logo { background: #f1f2f4; color: #111; font-size: 16px; }
     #showName .logo.has-img { background: #fff; border: 1px solid #e3e5e8; padding: 3px; }
+    .tile { justify-content: center; align-items: center; padding: 10px 10px 28px; }
+    .tile .logo.big { position: absolute; inset: 12px 14px 32px; width: auto; height: auto;
+      background: transparent; padding: 0; font-size: 48px; border-radius: 0; }
+    .tile.tile-logo { background: #fff !important; }
+    .tile .nm { position: absolute; left: 10px; right: 10px; bottom: 8px; text-align: center;
+      font-size: 13px; -webkit-line-clamp: 1; }
+    .tile.tile-logo .nm { color: #444; text-shadow: none; }
   </style>`);
   const longestDigits = (t) => (String(t).match(/\d{6,}/g) || []).sort((a, b) => b.length - a.length)[0] || '';
 
@@ -210,7 +225,7 @@
     for (const c of cards) {
       const t = document.createElement('button');
       t.className = 'tile'; t.style.background = colorFor(c.name);
-      const ini = logoEl(c, 42);
+      const ini = logoEl(c, 0);
       const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = c.name;
       t.append(ini, nm); t.onclick = () => showCard(c);
       grid.append(t);
@@ -260,9 +275,7 @@
     const is2D = IS_2D.includes(fmt);
     $('showNum').textContent = c.number || code;
     $('showNum').style.cssText = is2D && !c.number ? 'font-size:12px;font-weight:400;letter-spacing:0;color:#888' : '';
-    $('btnNum').style.display = is2D ? '' : 'none';
-    $('btnLogo').style.marginTop = is2D ? '' : '8vh';
-    $('btnNum').textContent = c.number ? 'Modifica numero sulla carta' : 'Imposta numero sulla carta';
+    $('btnNum').textContent = 'Modifica carta';
     $('showFmt').textContent = LABEL[fmt] || fmt;
     const w = drawCode($('showCode'), code, fmt);
     $('showWarn').style.display = w ? '' : 'none'; $('showWarn').textContent = w;
@@ -285,22 +298,19 @@
     finally { $('btnLogo').disabled = false; }
   };
 
+  // Modifica: apre il modulo di "Aggiungi" con i dati della carta.
+  let editing = null; // { id, code, format } della carta in modifica
   $('btnNum').onclick = async () => {
     if (!current) return;
-    const v = prompt('Numero stampato sulla carta (lascia vuoto per toglierlo)', current.number || longestDigits(current.code));
-    if (v === null) return;
-    const id = current.id, number = v.trim();
-    $('btnNum').disabled = true;
-    try {
-      await mutate((d) => {
-        const c = d.cards.find((x) => x.id === id);
-        if (c) { if (number) c.number = number; else delete c.number; }
-        return d;
-      }, `Numero carta ${current.name}`);
-      const c = data.cards.find((x) => x.id === id);
-      if (c) showCard(c);
-    } catch (e) { alert(e.message); }
-    finally { $('btnNum').disabled = false; }
+    const c = current;
+    const { code, fmt } = normalize(c.code, c.format);
+    await close('show');
+    resetForm();
+    editing = { id: c.id, code, format: fmt };
+    $('fName').value = c.name; $('fCode').value = code; $('fNum').value = c.number || '';
+    $('fFmt').value = $('fFmt').querySelector(`option[value="${fmt}"]`) ? fmt : 'AUTO';
+    $('add').querySelector('h2').textContent = 'Modifica carta';
+    open('add');
   };
 
   $('btnDel').onclick = async () => {
@@ -333,7 +343,7 @@
     $('fCode').value = text;
     $('fFmt').value = $('fFmt').querySelector(`option[value="${fmt}"]`) ? fmt : 'AUTO';
     $('fFmt').dataset.scanned = fmt || '';
-    $('fNum').value = IS_2D.includes(fmt) ? longestDigits(text) : '';
+    if (IS_2D.includes(fmt) && !$('fNum').value) $('fNum').value = longestDigits(text);
     if (navigator.vibrate) navigator.vibrate(60);
     $('fName').focus();
   }
@@ -389,6 +399,7 @@
 
   function resetForm(full = true) {
     $('fName').value = ''; $('fCode').value = ''; $('fNum').value = ''; $('fFmt').value = 'AUTO'; $('fFmt').dataset.scanned = '';
+    if (full) { editing = null; $('add').querySelector('h2').textContent = 'Nuova carta'; }
     if (full) { fileQueue = []; queueTotal = 0; $('queueInfo').style.display = 'none'; $('btnSkip').style.display = 'none'; }
   }
 
@@ -398,7 +409,28 @@
     const number = $('fNum').value.trim();
     if (!name || !code) { alert('Servono nome e codice'); return; }
     let fmt = $('fFmt').value;
-    if (fmt === 'AUTO') fmt = $('fFmt').dataset.scanned || guessFormat(code);
+    // Automatico: tipo riconosciuto dalla scansione; se il codice non è cambiato, il tipo di prima; altrimenti dedotto.
+    if (fmt === 'AUTO') fmt = $('fFmt').dataset.scanned || (editing && code === editing.code ? editing.format : guessFormat(code));
+    if (editing) {
+      const id = editing.id;
+      $('btnSave').disabled = true; $('btnSave').textContent = 'Salvo…';
+      try {
+        await mutate((d) => {
+          const c = d.cards.find((x) => x.id === id);
+          if (c) {
+            Object.assign(c, { name, code, format: fmt, updated: new Date().toISOString() });
+            if (number) c.number = number; else delete c.number;
+          }
+          return d;
+        }, `Modifica ${name}`);
+        setStatus(`"${name}" modificata`);
+        resetForm(); await close('add');
+        const c = data.cards.find((x) => x.id === id);
+        if (c) showCard(c);
+      } catch (e) { alert(e.message); }
+      finally { $('btnSave').disabled = false; $('btnSave').textContent = 'Salva'; }
+      return;
+    }
     const card = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
       name, code, ...(number ? { number } : {}), format: fmt, added: new Date().toISOString(), by: cfg.who || '' };
     $('btnSave').disabled = true; $('btnSave').textContent = 'Salvo…';
