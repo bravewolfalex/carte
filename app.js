@@ -20,11 +20,40 @@
   $('btnDel').insertAdjacentHTML('beforebegin', '<button class="btn sec" id="btnNum" ' +
     'style="background:#f1f2f4;color:#111;border-color:#e3e5e8;margin-top:8vh"></button>' +
     '<button class="btn sec" id="btnLogo" style="background:#f1f2f4;color:#111;border-color:#e3e5e8"></button>');
-  const VERSION = '2026-12-12 · 7';
+  const VERSION = '2026-12-12 · 8';
   $('cfgHint').insertAdjacentHTML('afterend', `<p class="hint">Versione app: ${VERSION}</p>`);
   // Tipi di codice selezionabili che mancano in index.html.
   [['UPC_E', 'UPC-E'], ['CODE_93', 'Code 93'], ['PDF_417', 'PDF417'], ['AZTEC', 'Aztec'], ['DATA_MATRIX', 'Data Matrix']]
     .forEach(([v, t]) => $('fFmt').insertAdjacentHTML('beforeend', `<option value="${v}">${t}</option>`));
+  // Pulsanti fotocamera/foto in una barra fissa in basso (raggiungibile col pollice), con icone SVG.
+  const ICON = {
+    scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M4 8V6.5A2.5 2.5 0 0 1 6.5 4H8M16 4h1.5A2.5 2.5 0 0 1 20 6.5V8M20 16v1.5a2.5 2.5 0 0 1-2.5 2.5H16M8 20H6.5A2.5 2.5 0 0 1 4 17.5V16"/>' +
+      '<path d="M7.5 9v6M10 9v6M12.5 9v6M15 9v6M16.5 9v6" stroke-width="1.6"/></svg>',
+    stop: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
+    photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15.5l-4.8-4.8a1.2 1.2 0 0 0-1.7 0L6 19.5"/></svg>',
+  };
+  const bar = document.createElement('div'); bar.className = 'scanbar';
+  $('btnCam').className = 'scanbtn primary'; $('btnPhoto').className = 'scanbtn';
+  $('btnPhoto').innerHTML = `${ICON.photo}<span>Foto</span>`;
+  bar.append($('btnCam'), $('btnPhoto'));
+  $('add').append(bar);
+  $('reader').insertAdjacentHTML('afterend', '<div class="hint" id="scanHint" style="display:none">Tieni la carta a 20–30 cm: il codice si legge da solo appena è a fuoco.</div>');
+  function setCamLabel(on) { $('btnCam').innerHTML = on ? `${ICON.stop}<span>Ferma</span>` : `${ICON.scan}<span>Scansiona</span>`; }
+  setCamLabel(false);
+  $('scanArea').querySelector('.hint:not(#scanHint)').textContent = '"Foto" accetta più screenshot insieme (es. dall\'app Klarna).';
+  document.head.insertAdjacentHTML('beforeend', `<style>
+    #add { padding-bottom: calc(var(--safe-b) + 110px); }
+    #add .row { display: none; }
+    .scanbar { position: fixed; left: 16px; right: 16px; bottom: calc(var(--safe-b) + 14px); display: flex; gap: 10px; z-index: 11; }
+    .scanbtn { flex: 1; height: 64px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+      font-family: inherit; font-weight: 600; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 10px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+    .scanbtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; flex: 1.4; }
+    .scanbtn svg { width: 26px; height: 26px; flex: none; }
+    .scanbtn:active { transform: scale(.97); }
+  </style>`);
   const IS_2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'];
 
   // ---------- Loghi ----------
@@ -351,19 +380,42 @@
   async function stopCam() {
     if (scanner && scanner.isScanning) { try { await scanner.stop(); } catch {} }
     $('reader').style.display = 'none';
+    $('scanHint').style.display = 'none';
+    setCamLabel(false);
+  }
+
+  // Messa a fuoco: sugli iPhone la fotocamera principale non mette a fuoco sotto ~15-20 cm e il browser
+  // non passa alla macro. Con risoluzione alta e zoom 2x si tiene la carta più lontana: fuoco immediato.
+  async function tuneCamera(sc) {
+    try {
+      const caps = sc.getRunningTrackCapabilities() || {};
+      const adv = {};
+      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
+      if (caps.zoom && caps.zoom.max >= 1.5) adv.zoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min || 1, 2));
+      if (Object.keys(adv).length) await sc.applyVideoConstraints({ advanced: [adv] });
+    } catch {}
   }
 
   $('btnCam').onclick = async () => {
+    if (scanner && scanner.isScanning) { await stopCam(); return; } // secondo tocco: ferma
     await stopCam();
     $('reader').style.display = 'block';
+    $('scanHint').style.display = 'block';
+    setCamLabel(true);
     try {
-      await getScanner().start(
+      const sc = getScanner();
+      await sc.start(
         { facingMode: 'environment' },
-        { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h * 0.6, w * 0.55)) }) },
+        {
+          fps: 20,
+          qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(h * 0.6, w * 0.55)) }),
+          videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+        },
         async (text, res) => { await stopCam(); fillFromScan(text, res?.result?.format?.formatName); },
         () => {},
       );
-    } catch (e) { $('reader').style.display = 'none'; alert('Fotocamera non disponibile: ' + (e?.message || e) + '\nUsa "Da foto" o scrivi il numero.'); }
+      tuneCamera(sc);
+    } catch (e) { await stopCam(); alert('Fotocamera non disponibile: ' + (e?.message || e) + '\nUsa "Foto" o scrivi il numero.'); }
   };
 
   $('btnPhoto').onclick = () => $('fileIn').click();
