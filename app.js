@@ -14,6 +14,14 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
   };
 
+  // Campo "Numero sulla carta" e pulsante per modificarlo (creati qui per non toccare index.html).
+  $('fCode').insertAdjacentHTML('afterend', '<label for="fNum">Numero sulla carta (facoltativo, per i QR)</label>' +
+    '<input id="fNum" placeholder="Il numero stampato sulla carta" autocomplete="off" inputmode="numeric">');
+  $('btnDel').insertAdjacentHTML('beforebegin', '<button class="btn sec" id="btnNum" ' +
+    'style="background:#f1f2f4;color:#111;border-color:#e3e5e8;margin-top:8vh"></button>');
+  const IS_2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'];
+  const longestDigits = (t) => (String(t).match(/\d{6,}/g) || []).sort((a, b) => b.length - a.length)[0] || '';
+
   let cfg = store.get(CFG_KEY, { owner: 'bravewolfalex', repo: 'carte-dati', token: '', who: '' });
   let data = store.get(CACHE_KEY, { version: 1, cards: [] });
   let usage = store.get(USE_KEY, {});
@@ -162,16 +170,37 @@
     usage[c.id] = (usage[c.id] || 0) + 1; store.set(USE_KEY, usage);
     const { code, fmt } = normalize(c.code, c.format); // corregge anche le carte già salvate senza lo 0
     $('showName').textContent = c.name;
-    $('showNum').textContent = code;
-    // Nei codici 2D il testo è il contenuto grezzo (spesso non un numero): lo mostro piccolo.
-    const is2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'].includes(fmt);
-    $('showNum').style.cssText = is2D ? 'font-size:12px;font-weight:400;letter-spacing:0;color:#888' : '';
+    // Se c'è il numero stampato sulla carta mostro quello; altrimenti il contenuto del codice
+    // (nei 2D è grezzo, es. "loca$…", quindi piccolo).
+    const is2D = IS_2D.includes(fmt);
+    $('showNum').textContent = c.number || code;
+    $('showNum').style.cssText = is2D && !c.number ? 'font-size:12px;font-weight:400;letter-spacing:0;color:#888' : '';
+    $('btnNum').style.display = is2D ? '' : 'none';
+    $('btnNum').textContent = c.number ? 'Modifica numero sulla carta' : 'Imposta numero sulla carta';
     $('showFmt').textContent = LABEL[fmt] || fmt;
     const w = drawCode($('showCode'), code, fmt);
     $('showWarn').style.display = w ? '' : 'none'; $('showWarn').textContent = w;
     open('show');
     try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   }
+
+  $('btnNum').onclick = async () => {
+    if (!current) return;
+    const v = prompt('Numero stampato sulla carta (lascia vuoto per toglierlo)', current.number || longestDigits(current.code));
+    if (v === null) return;
+    const id = current.id, number = v.trim();
+    $('btnNum').disabled = true;
+    try {
+      await mutate((d) => {
+        const c = d.cards.find((x) => x.id === id);
+        if (c) { if (number) c.number = number; else delete c.number; }
+        return d;
+      }, `Numero carta ${current.name}`);
+      const c = data.cards.find((x) => x.id === id);
+      if (c) showCard(c);
+    } catch (e) { alert(e.message); }
+    finally { $('btnNum').disabled = false; }
+  };
 
   $('btnDel').onclick = async () => {
     if (!current || !confirm(`Eliminare "${current.name}" per tutta la famiglia?`)) return;
@@ -203,6 +232,7 @@
     $('fCode').value = text;
     $('fFmt').value = $('fFmt').querySelector(`option[value="${fmt}"]`) ? fmt : 'AUTO';
     $('fFmt').dataset.scanned = fmt || '';
+    $('fNum').value = IS_2D.includes(fmt) ? longestDigits(text) : '';
     if (navigator.vibrate) navigator.vibrate(60);
     $('fName').focus();
   }
@@ -257,18 +287,19 @@
   $('btnSkip').onclick = () => nextFromQueue();
 
   function resetForm(full = true) {
-    $('fName').value = ''; $('fCode').value = ''; $('fFmt').value = 'AUTO'; $('fFmt').dataset.scanned = '';
+    $('fName').value = ''; $('fCode').value = ''; $('fNum').value = ''; $('fFmt').value = 'AUTO'; $('fFmt').dataset.scanned = '';
     if (full) { fileQueue = []; queueTotal = 0; $('queueInfo').style.display = 'none'; $('btnSkip').style.display = 'none'; }
   }
 
   $('btnSave').onclick = async () => {
     const name = $('fName').value.trim();
     const code = $('fCode').value.trim();
+    const number = $('fNum').value.trim();
     if (!name || !code) { alert('Servono nome e codice'); return; }
     let fmt = $('fFmt').value;
     if (fmt === 'AUTO') fmt = $('fFmt').dataset.scanned || guessFormat(code);
     const card = { id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
-      name, code, format: fmt, added: new Date().toISOString(), by: cfg.who || '' };
+      name, code, ...(number ? { number } : {}), format: fmt, added: new Date().toISOString(), by: cfg.who || '' };
     $('btnSave').disabled = true; $('btnSave').textContent = 'Salvo…';
     try {
       await mutate((d) => { d.cards.push(card); return d; }, `Aggiungi ${name}`);
