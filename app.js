@@ -18,8 +18,89 @@
   $('fCode').insertAdjacentHTML('afterend', '<label for="fNum">Numero sulla carta (facoltativo, per i QR)</label>' +
     '<input id="fNum" placeholder="Il numero stampato sulla carta" autocomplete="off" inputmode="numeric">');
   $('btnDel').insertAdjacentHTML('beforebegin', '<button class="btn sec" id="btnNum" ' +
-    'style="background:#f1f2f4;color:#111;border-color:#e3e5e8;margin-top:8vh"></button>');
+    'style="background:#f1f2f4;color:#111;border-color:#e3e5e8;margin-top:8vh"></button>' +
+    '<button class="btn sec" id="btnLogo" style="background:#f1f2f4;color:#111;border-color:#e3e5e8"></button>');
   const IS_2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'];
+
+  // ---------- Loghi ----------
+  // Sito del negozio -> icona dal servizio favicon di Google. Ordine: sito impostato a mano,
+  // negozi noti, tentativo nome.ch/.it/.com (salvato sul telefono). Senza logo resta l'iniziale.
+  const LOGO_KEY = 'carte.loghi.v1';
+  const KNOWN = {
+    'coop city': 'coop-city.ch', 'coop pronto': 'coop-pronto.ch', 'media markt': 'mediamarkt.ch',
+    mediamarkt: 'mediamarkt.ch', interdiscount: 'interdiscount.ch', 'ochsner': 'ochsner-sport.ch',
+    migros: 'migros.ch', cumulus: 'migros.ch', supercard: 'coop.ch', coop: 'coop.ch', manor: 'manor.ch',
+    ikea: 'ikea.com', tigota: 'tigota.it', denner: 'denner.ch', lidl: 'lidl.ch', aldi: 'aldi-suisse.ch',
+    fust: 'fust.ch', decathlon: 'decathlon.ch', globus: 'globus.ch', jumbo: 'jumbo.ch', hornbach: 'hornbach.ch',
+    bauhaus: 'bauhaus.ch', douglas: 'douglas.ch', mueller: 'mueller.ch', muller: 'mueller.ch',
+    sunstore: 'sunstore.ch', amavita: 'amavita.ch', landi: 'landi.ch', volg: 'volg.ch', spar: 'spar.ch',
+    esselunga: 'esselunga.it', conad: 'conad.it', carrefour: 'carrefour.it', sephora: 'sephora.it',
+    kiko: 'kikocosmetics.com', feltrinelli: 'lafeltrinelli.it', 'h&m': 'hm.com', zara: 'zara.com',
+    galaxus: 'galaxus.ch', 'pet food': 'qualipet.ch', qualipet: 'qualipet.ch', fressnapf: 'fressnapf.ch',
+  };
+  const KNOWN_KEYS = Object.keys(KNOWN).sort((a, b) => b.length - a.length);
+  const plain = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const logoUrl = (d) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=128`;
+  let logoCache = store.get(LOGO_KEY, {});
+  const probing = {};
+
+  // Carica l'icona; se è quella generica (16 px) la considera assente.
+  const probe = (d) => new Promise((res) => {
+    const i = new Image(); const t = setTimeout(() => res(false), 6000);
+    i.onload = () => { clearTimeout(t); res(i.naturalWidth > 16); };
+    i.onerror = () => { clearTimeout(t); res(false); };
+    i.src = logoUrl(d);
+  });
+
+  function knownDomain(name) {
+    const n = plain(name);
+    const k = KNOWN_KEYS.find((key) => n.includes(key));
+    return k ? KNOWN[k] : '';
+  }
+
+  // Dominio da usare per una carta: stringa, '' = nessun logo, null = ancora da scoprire.
+  function logoDomain(c) {
+    if (c.site) return c.site === 'none' ? '' : c.site;
+    const k = knownDomain(c.name); if (k) return k;
+    const key = plain(c.name).trim();
+    return key in logoCache ? logoCache[key] : null;
+  }
+
+  async function guessDomain(name) {
+    const key = plain(name).trim();
+    if (key in logoCache || probing[key]) return;
+    probing[key] = true;
+    const slug = key.split(/\s+/)[0].replace(/[^a-z0-9-]/g, '');
+    let found = '';
+    if (slug.length >= 3) for (const tld of ['.ch', '.it', '.com']) { if (await probe(slug + tld)) { found = slug + tld; break; } }
+    logoCache[key] = found; store.set(LOGO_KEY, logoCache); delete probing[key];
+    if (found) render();
+  }
+
+  // Riquadro bianco con il logo; se non c'è, iniziale.
+  function logoEl(c, size) {
+    const box = document.createElement('div'); box.className = 'logo';
+    box.style.cssText = `width:${size}px;height:${size}px;border-radius:${Math.round(size / 4)}px;`;
+    box.textContent = c.name.trim().charAt(0).toUpperCase();
+    const d = logoDomain(c);
+    if (d === null) guessDomain(c.name);
+    if (d) {
+      const img = new Image(); img.alt = '';
+      img.onload = () => { if (img.naturalWidth > 16) { box.textContent = ''; box.classList.add('has-img'); box.append(img); } };
+      img.src = logoUrl(d);
+    }
+    return box;
+  }
+
+  document.head.insertAdjacentHTML('beforeend', `<style>
+    .logo { display: grid; place-items: center; font-weight: 700; font-size: 22px; color: #fff;
+      background: rgba(255,255,255,.18); flex: none; overflow: hidden; }
+    .logo.has-img { background: #fff; padding: 5px; }
+    .logo img { width: 100%; height: 100%; object-fit: contain; }
+    #showName { display: flex; align-items: center; gap: 10px; }
+    #showName .logo { background: #f1f2f4; color: #111; font-size: 16px; }
+    #showName .logo.has-img { background: #fff; border: 1px solid #e3e5e8; padding: 3px; }
+  </style>`);
   const longestDigits = (t) => (String(t).match(/\d{6,}/g) || []).sort((a, b) => b.length - a.length)[0] || '';
 
   let cfg = store.get(CFG_KEY, { owner: 'bravewolfalex', repo: 'carte-dati', token: '', who: '' });
@@ -122,12 +203,12 @@
     const q = $('search').value.trim().toLowerCase();
     const cards = [...data.cards]
       .filter((c) => !q || c.name.toLowerCase().includes(q))
-      .sort((a, b) => (usage[b.id] || 0) - (usage[a.id] || 0) || a.name.localeCompare(b.name, 'it'));
+      .sort((a, b) => a.name.localeCompare(b.name, 'it', { sensitivity: 'base', numeric: true }));
     const grid = $('grid'); grid.replaceChildren();
     for (const c of cards) {
       const t = document.createElement('button');
       t.className = 'tile'; t.style.background = colorFor(c.name);
-      const ini = document.createElement('div'); ini.className = 'ini'; ini.textContent = c.name.trim().charAt(0).toUpperCase();
+      const ini = logoEl(c, 42);
       const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = c.name;
       t.append(ini, nm); t.onclick = () => showCard(c);
       grid.append(t);
@@ -169,13 +250,16 @@
     current = c;
     usage[c.id] = (usage[c.id] || 0) + 1; store.set(USE_KEY, usage);
     const { code, fmt } = normalize(c.code, c.format); // corregge anche le carte già salvate senza lo 0
-    $('showName').textContent = c.name;
+    $('showName').replaceChildren(logoEl(c, 34), document.createTextNode(c.name));
+    const d = logoDomain(c);
+    $('btnLogo').textContent = d ? `Logo: ${d} · cambia` : 'Imposta il sito per il logo';
     // Se c'è il numero stampato sulla carta mostro quello; altrimenti il contenuto del codice
     // (nei 2D è grezzo, es. "loca$…", quindi piccolo).
     const is2D = IS_2D.includes(fmt);
     $('showNum').textContent = c.number || code;
     $('showNum').style.cssText = is2D && !c.number ? 'font-size:12px;font-weight:400;letter-spacing:0;color:#888' : '';
     $('btnNum').style.display = is2D ? '' : 'none';
+    $('btnLogo').style.marginTop = is2D ? '' : '8vh';
     $('btnNum').textContent = c.number ? 'Modifica numero sulla carta' : 'Imposta numero sulla carta';
     $('showFmt').textContent = LABEL[fmt] || fmt;
     const w = drawCode($('showCode'), code, fmt);
@@ -183,6 +267,21 @@
     open('show');
     try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   }
+
+  $('btnLogo').onclick = async () => {
+    if (!current) return;
+    const v = prompt('Sito del negozio per il logo (es. tigota.it). Vuoto = nessun logo.', logoDomain(current) || '');
+    if (v === null) return;
+    const site = v.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '') || 'none';
+    const id = current.id;
+    $('btnLogo').disabled = true;
+    try {
+      await mutate((d) => { const c = d.cards.find((x) => x.id === id); if (c) c.site = site; return d; }, `Logo ${current.name}`);
+      const c = data.cards.find((x) => x.id === id);
+      if (c) showCard(c);
+    } catch (e) { alert(e.message); }
+    finally { $('btnLogo').disabled = false; }
+  };
 
   $('btnNum').onclick = async () => {
     if (!current) return;
