@@ -29,6 +29,12 @@
     CODE_39: 'Code 39', CODE_93: 'Code 93', ITF: 'ITF', CODABAR: 'Codabar', QR_CODE: 'QR',
     PDF_417: 'PDF417', AZTEC: 'Aztec', DATA_MATRIX: 'Data Matrix' };
 
+  // Un EAN-13 che inizia con 0 viene letto come UPC-A a 12 cifre (stesse barre): rimetto lo 0 davanti.
+  function normalize(code, fmt) {
+    if (fmt === 'UPC_A' && /^\d{12}$/.test(code)) return { code: '0' + code, fmt: 'EAN_13' };
+    return { code, fmt };
+  }
+
   function guessFormat(code) {
     if (/^\d{13}$/.test(code)) return 'EAN_13';
     if (/^\d{8}$/.test(code)) return 'EAN_8';
@@ -154,10 +160,11 @@
   async function showCard(c) {
     current = c;
     usage[c.id] = (usage[c.id] || 0) + 1; store.set(USE_KEY, usage);
+    const { code, fmt } = normalize(c.code, c.format); // corregge anche le carte già salvate senza lo 0
     $('showName').textContent = c.name;
-    $('showNum').textContent = c.code;
-    $('showFmt').textContent = LABEL[c.format] || c.format;
-    const w = drawCode($('showCode'), c.code, c.format);
+    $('showNum').textContent = code;
+    $('showFmt').textContent = LABEL[fmt] || fmt;
+    const w = drawCode($('showCode'), code, fmt);
     $('showWarn').style.display = w ? '' : 'none'; $('showWarn').textContent = w;
     open('show');
     try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
@@ -189,6 +196,7 @@
   }
 
   function fillFromScan(text, fmt) {
+    ({ code: text, fmt } = normalize(text, fmt));
     $('fCode').value = text;
     $('fFmt').value = $('fFmt').querySelector(`option[value="${fmt}"]`) ? fmt : 'AUTO';
     $('fFmt').dataset.scanned = fmt || '';
