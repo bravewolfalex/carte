@@ -135,7 +135,7 @@
     el.replaceChildren();
     let warn = '';
     if (fmt === 'QR_CODE') {
-      const qr = qrcode(0, 'M'); qr.addData(code); qr.make();
+      const qr = qrcode(0, 'L'); qr.addData(code); qr.make(); // livello L: moduli più grandi, più facile da leggere da schermo
       el.innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
       const svg = el.querySelector('svg'); if (svg) { svg.style.width = '72vw'; svg.style.maxWidth = '320px'; }
       return warn;
@@ -163,6 +163,9 @@
     const { code, fmt } = normalize(c.code, c.format); // corregge anche le carte già salvate senza lo 0
     $('showName').textContent = c.name;
     $('showNum').textContent = code;
+    // Nei codici 2D il testo è il contenuto grezzo (spesso non un numero): lo mostro piccolo.
+    const is2D = ['QR_CODE', 'PDF_417', 'AZTEC', 'DATA_MATRIX'].includes(fmt);
+    $('showNum').style.cssText = is2D ? 'font-size:12px;font-weight:400;letter-spacing:0;color:#888' : '';
     $('showFmt').textContent = LABEL[fmt] || fmt;
     const w = drawCode($('showCode'), code, fmt);
     $('showWarn').style.display = w ? '' : 'none'; $('showWarn').textContent = w;
